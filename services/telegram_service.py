@@ -87,6 +87,16 @@ def setup_bot():
         {"command": "start", "description": "Ouvrir " + Config.APP_NAME},
         {"command": "help", "description": "Aide"},
         {"command": "version", "description": "Version"}]})
+    if Config.ADMIN_TELEGRAM_ID:                    # owner-only commands: shown in the owner's private chat only
+        try:
+            tg_call("setMyCommands", {"scope": {"type": "chat", "chat_id": Config.ADMIN_TELEGRAM_ID}, "commands": [
+                {"command": "start", "description": "Ouvrir " + Config.APP_NAME},
+                {"command": "annonce", "description": "Écrire une annonce (emojis premium + photos)"},
+                {"command": "envoyer", "description": "Aperçu puis envoi de l'annonce"},
+                {"command": "annuler", "description": "Annuler l'annonce en cours"},
+                {"command": "help", "description": "Aide"}]})
+        except TelegramError:
+            log.warning("Owner commands not registered (the owner must have opened the bot once)")
     if Config.TELEGRAM_MINI_APP_URL.startswith("https://"):
         tg_call("setChatMenuButton", {"menu_button": {"type": "web_app", "text": Config.APP_NAME,
                                                        "web_app": {"url": Config.TELEGRAM_MINI_APP_URL}}})
@@ -270,6 +280,11 @@ def handle_update(update):
     cb = update.get("callback_query")
     if cb:
         tg_user = cb.get("from") or {}
+        if (cb.get("data") or "").startswith("nx:ann:"):            # buttons of the owner's announcement preview
+            if tg_user.get("id") and is_owner(tg_user["id"]):
+                from services import broadcast
+                broadcast.handle_callback(cb)
+            return
         msg = cb.get("message") or {}
         chat_id = (msg.get("chat") or {}).get("id") or tg_user.get("id")
         lang = _lang(tg_user)
@@ -298,6 +313,11 @@ def handle_update(update):
     text = (message.get("text") or "").strip()
     command = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
     lang = _lang(tg_user)
+
+    if is_owner(tg_user["id"]):                                      # /annonce, /envoyer, /annuler + the content of the draft
+        from services import broadcast
+        if broadcast.handle_message(message, command):
+            return
 
     if command == "/start":
         _start_flow(chat["id"], tg_user)
