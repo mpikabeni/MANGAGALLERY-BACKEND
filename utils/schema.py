@@ -15,6 +15,14 @@ NEW_COLUMNS = {
     "mangas": [
         ("section", "VARCHAR(30) NOT NULL DEFAULT 'normal'"),
         ("content_type", "VARCHAR(30) NOT NULL DEFAULT 'manga'"),
+        ("source", "VARCHAR(20)"),
+        ("external_id", "VARCHAR(64)"),
+        ("source_lang", "VARCHAR(8)"),
+    ],
+    "chapters": [
+        ("source", "VARCHAR(20)"),
+        ("external_id", "VARCHAR(64)"),
+        ("group_name", "VARCHAR(255)"),
     ],
     "users": [
         ("adult_confirmed_at", "TIMESTAMP"),
@@ -23,6 +31,7 @@ NEW_COLUMNS = {
 NEW_INDEXES = [
     ("ix_mangas_section", "mangas", "section"),
     ("ix_mangas_content_type", "mangas", "content_type"),
+    ("ix_mangas_external_id", "mangas", "external_id"),
 ]
 
 
