@@ -10,6 +10,9 @@ Usage
     python bot.py --setup      set the bot commands + the menu button, then exit
     python bot.py --info       print the bot / webhook / channel diagnostic, then exit
 
+Owner commands (only ADMIN_TELEGRAM_ID): /annonce, then send text and/or photos with premium emojis, /envoyer to preview and confirm,
+/annuler to throw it away. Works with the webhook and with long polling.
+
 IMPORTANT: add the bot as an ADMINISTRATOR of the channel, otherwise Telegram does not let it read the member
 list and nobody can pass the gate (or set REQUIRED_CHANNEL=off to disable the gate).
 """
