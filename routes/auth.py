@@ -14,8 +14,8 @@ from database import db
 from models.settings import Settings
 from models.user import User
 from services.telegram_service import TelegramError, channel_url, is_channel_member, is_owner
-from services.user_service import upsert_telegram_user
-from utils.authz import current_user, is_admin
+from services.user_service import parse_ref, upsert_telegram_user
+from utils.authz import current_user, is_admin, is_moderator
 from utils.http import fail
 from utils.security import InitDataError, limiter, verify_init_data
 
@@ -31,6 +31,7 @@ def _client_ip():
 def _public_user(user):
     data = user.to_dict()
     data["is_admin"] = is_admin(user)
+    data["is_moderator"] = is_moderator(user)
     return data
 
 
@@ -53,6 +54,21 @@ def _gate(telegram_id):
     return None
 
 
+def _tell_referrer(user):
+    """In-app notification for the member whose link was used (never blocks the login)."""
+    try:
+        from models.notification import Notification
+        total = User.query.filter_by(referred_by_id=user.referred_by_id).count()
+        need = Config.REFERRALS_REQUIRED
+        msg = f"{user.display_name()} vient de rejoindre grâce à ton lien."
+        if need:
+            msg += f" Parrainages : {min(total, need)}/{need}." + (" Tu peux maintenant publier ton œuvre !" if total == need else "")
+        db.session.add(Notification(user_id=user.referred_by_id, title="👥 Nouveau filleul", message=msg, type="user", data={"referrals": total}))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+
 @auth_bp.post("/telegram")
 def telegram_login():
     if not limiter.allow(f"tg:{_client_ip()}", 40, 60):
@@ -73,11 +89,14 @@ def telegram_login():
     if settings and settings.maintenance_mode and not owner:
         return fail("Maintenance en cours.", 503, code="MAINTENANCE")
 
-    user = upsert_telegram_user(tg_user, allow_create=bool(owner or not settings or settings.registration_enabled))
+    existed = User.query.filter_by(telegram_id=int(tg_user["id"])).first() is not None
+    user = upsert_telegram_user(tg_user, allow_create=bool(owner or not settings or settings.registration_enabled), ref=parse_ref(data.get("ref")))
     if not user:
         return fail("Les inscriptions sont fermées.", 403, code="REGISTRATION_CLOSED")
     if user.status != "active":
         return fail("Compte désactivé.", 403, code="ACCOUNT_DISABLED")
+    if not existed and user.referred_by_id:
+        _tell_referrer(user)
 
     return jsonify(success=True, user=_public_user(user), **_tokens(user)), 200
 
