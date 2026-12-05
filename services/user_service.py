@@ -40,7 +40,15 @@ def sync_role(user):
         user.role_id = None
 
 
-def upsert_telegram_user(tg_user, allow_create=True):
+def parse_ref(raw):
+    """\"ref_12\" / \"12\" -> 12 (id of the member who shared the link), else None."""
+    raw = str(raw or "").strip()
+    if raw.lower().startswith("ref_"):
+        raw = raw[4:]
+    return int(raw) if raw.isdigit() and len(raw) <= 9 else None
+
+
+def upsert_telegram_user(tg_user, allow_create=True, ref=None):
     """Create/update the account from *verified* Telegram data. Returns None if registration is closed."""
     telegram_id = int(tg_user["id"])
     first = clean_text(tg_user.get("first_name"))
@@ -52,7 +60,8 @@ def upsert_telegram_user(tg_user, allow_create=True):
     if not user:
         if not allow_create and not is_owner_id(telegram_id):
             return None
-        user = User(telegram_id=telegram_id, username=_free_username(uname, telegram_id), first_name=first,
+        referrer = User.query.get(ref) if ref else None          # the link only counts for a brand new account, never for yourself
+        user = User(referred_by_id=referrer.id if referrer and referrer.status == "active" and referrer.telegram_id != telegram_id else None, telegram_id=telegram_id, username=_free_username(uname, telegram_id), first_name=first,
                     last_name=last, photo_url=photo, role="user", status="active", is_verified=True)
         db.session.add(user)
     else:

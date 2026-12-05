@@ -232,15 +232,21 @@ def _send(chat_id, text, markup=None):
     return tg_call("sendMessage", payload)
 
 
-def send_gate(chat_id, lang):
+def _clean_ref(payload):
+    """\"ref_12\" -> \"ref_12\" (only digits are accepted), else \"\"."""
+    p = (payload or "").strip()
+    return p if p.startswith("ref_") and p[4:].isdigit() and len(p) <= 16 else ""
+
+
+def send_gate(chat_id, lang, ref=""):
     markup = {"inline_keyboard": [
         [{"text": _t(lang, "join"), "url": channel_url()}],
-        [{"text": _t(lang, "joined"), "callback_data": CALLBACK_VERIFY}],
+        [{"text": _t(lang, "joined"), "callback_data": CALLBACK_VERIFY + (":" + ref if ref else "")}],
     ]}
     _send(chat_id, f"<b>{_t(lang, 'gate_title')}</b>\n\n{_t(lang, 'gate_body')}", markup)
 
 
-def send_welcome(chat_id, tg_user, lang):
+def send_welcome(chat_id, tg_user, lang, ref=""):
     name = html.escape(tg_user.get("first_name") or tg_user.get("username") or "")
     intro = "welcome_intro_gate" if Config.CHANNEL_GATE else "welcome_intro_open"
     text = (f"<b>{_t(lang, 'welcome_title', name=name)}</b>\n\n{_t(lang, intro)}\n\n{_t(lang, 'welcome_main')}")
@@ -248,6 +254,8 @@ def send_welcome(chat_id, tg_user, lang):
     if not url.startswith("https://"):
         _send(chat_id, text + "\n\n" + _t(lang, "no_url"))
         return
+    if ref:                                                       # the mini app reads ?ref=<id> and sends it when the account is created
+        url += ("&" if "?" in url else "?") + "ref=" + ref[4:]
     _send(chat_id, text, {"inline_keyboard": [
         [{"text": _t(lang, "open"), "web_app": {"url": url}}],
         [{"text": _t(lang, "channel_btn"), "url": channel_url()}],
@@ -258,13 +266,13 @@ def _allowed(user_id):
     return is_owner(user_id) or not Config.CHANNEL_GATE or is_channel_member(user_id, use_cache=False)
 
 
-def _start_flow(chat_id, tg_user):
+def _start_flow(chat_id, tg_user, ref=""):
     lang = _lang(tg_user)
     try:
         if _allowed(tg_user["id"]):
-            send_welcome(chat_id, tg_user, lang)
+            send_welcome(chat_id, tg_user, lang, ref)
         else:
-            send_gate(chat_id, lang)
+            send_gate(chat_id, lang, ref)
     except TelegramError:
         log.exception("Channel membership check failed (is the bot an admin of %s ?)", channel_username())
         try:
@@ -288,11 +296,12 @@ def handle_update(update):
         msg = cb.get("message") or {}
         chat_id = (msg.get("chat") or {}).get("id") or tg_user.get("id")
         lang = _lang(tg_user)
-        if cb.get("data") == CALLBACK_VERIFY and tg_user.get("id"):
+        cb_data = cb.get("data") or ""
+        if (cb_data == CALLBACK_VERIFY or cb_data.startswith(CALLBACK_VERIFY + ":")) and tg_user.get("id"):
             try:
                 if _allowed(tg_user["id"]):
                     tg_call("answerCallbackQuery", {"callback_query_id": cb["id"]})
-                    send_welcome(chat_id, tg_user, lang)
+                    send_welcome(chat_id, tg_user, lang, _clean_ref(cb_data[len(CALLBACK_VERIFY) + 1:]))
                 else:
                     tg_call("answerCallbackQuery", {"callback_query_id": cb["id"],
                                                     "text": _t(lang, "not_yet"), "show_alert": True})
@@ -320,7 +329,8 @@ def handle_update(update):
             return
 
     if command == "/start":
-        _start_flow(chat["id"], tg_user)
+        parts = text.split(maxsplit=1)
+        _start_flow(chat["id"], tg_user, _clean_ref(parts[1] if len(parts) > 1 else ""))
     elif command == "/help":
         _send(chat["id"], _t(lang, "help"))
     elif command == "/version":
