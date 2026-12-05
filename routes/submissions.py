@@ -35,7 +35,7 @@ from utils.slug import slugify, unique_slug
 
 submissions_bp = Blueprint("submissions", __name__)
 
-MAX_UPLOAD_BYTES = 60 * 1024 * 1024        # per "pages" request (members send lighter files than the administrator)
+MAX_UPLOAD_BYTES = 150 * 1024 * 1024       # per "pages" request (members send lighter files than the administrator)
 MAX_COVER_BYTES = 8 * 1024 * 1024
 MAX_FILES = 100
 
@@ -157,10 +157,10 @@ def upload_pages():
     user = current_user()
     if not can_publish(user):
         return _locked()
-    if not limiter.allow(f"sub-pages:{user.id}", 12, 3600):
+    if not limiter.allow(f"sub-pages:{user.id}", 40, 3600):
         return fail("Trop d'envois. Réessaie dans un moment.", 429)
     if (request.content_length or 0) > MAX_UPLOAD_BYTES:
-        return fail("Envoi trop lourd (60 Mo maximum). Envoie le chapitre en plusieurs fichiers plus légers.", 413)
+        return fail("Envoi trop lourd (150 Mo maximum). Envoie le chapitre en plusieurs fichiers plus légers.", 413)
     files = [f for f in request.files.getlist("files") if f and f.filename]
     if not files:
         return fail("Choisis au moins un fichier.")
