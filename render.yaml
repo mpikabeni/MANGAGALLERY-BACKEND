@@ -33,3 +33,7 @@ services:
         sync: false
       - key: BOT_AUTO_SETUP
         value: "true"
+      - key: REFERRALS_REQUIRED
+        value: "20"
+      - key: TELEGRAM_MINI_APP_SHORT_NAME
+        sync: false

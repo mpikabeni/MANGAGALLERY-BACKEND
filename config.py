@@ -101,6 +101,12 @@ class Config:
     BOT_AUTO_SETUP = _bool("BOT_AUTO_SETUP", "true" if os.getenv("APP_ENV", "development") == "production" else "false")
     TELEGRAM_INITDATA_MAX_AGE = _int("TELEGRAM_INITDATA_MAX_AGE", 86400)
 
+    # ---- parrainage et publication par les membres
+    REFERRALS_REQUIRED = _int("REFERRALS_REQUIRED", 20) or 0          # personnes à inviter avant de pouvoir publier (0 = ouvert à tous)
+    SUBMISSION_MAX_PAGES = _int("SUBMISSION_MAX_PAGES", 80) or 80     # pages maximum par œuvre envoyée par un membre
+    SUBMISSION_MAX_PENDING = _int("SUBMISSION_MAX_PENDING", 3) or 3   # œuvres en attente de validation en même temps, par membre
+    TELEGRAM_MINI_APP_SHORT_NAME = os.getenv("TELEGRAM_MINI_APP_SHORT_NAME", "").strip()   # optionnel : lien direct t.me/bot/nom?startapp=
+
     # ---- administrator (the owner). Identified by Telegram id, never by "id == 1".
     ADMIN_TELEGRAM_ID = _int("ADMIN_TELEGRAM_ID")
     ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "").strip()

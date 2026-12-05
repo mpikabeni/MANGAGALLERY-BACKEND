@@ -15,7 +15,7 @@ from database import db, init_database
 
 # Import every model before create_all / mapper configuration.
 from models import (Admin, Category, Chapter, Comment, Favorite, Manga, Media, Notification, Rating, BroadcastItem, ReadingProgress,  # noqa: F401
-                    Report, Role, Settings, User, UserPref)
+                    Report, Role, Settings, Submission, User, UserBlob, UserJob, UserPref)
 
 validate_config()
 
@@ -58,7 +58,7 @@ for module, prefix in [
     ("auth", "auth"), ("mangas", "mangas"), ("chapters", "chapters"), ("categories", "categories"), ("users", "users"),
     ("comments", "comments"), ("notifications", "notifications"), ("statistics", "statistics"), ("reports", "reports"),
     ("media", "media"), ("uploads", "uploads"), ("mangadex", "mangadex"), ("catalog", "catalog"), ("roles", "roles"), ("settings", "settings"),
-    ("system", "system"), ("maintenance", "maintenance"), ("security", "security"), ("telegram", "telegram"), ("library", "library"), ("ratings", "ratings"),
+    ("system", "system"), ("maintenance", "maintenance"), ("security", "security"), ("telegram", "telegram"), ("library", "library"), ("ratings", "ratings"), ("submissions", "submissions"),
 ]:
     try:
         blueprint = getattr(importlib.import_module(f"routes.{module}"), f"{module}_bp")
@@ -82,7 +82,7 @@ def public_config():
     return jsonify(success=True, app_name=Config.APP_NAME, version=Config.APP_VERSION,
                    channel=Config.REQUIRED_CHANNEL if Config.CHANNEL_GATE else None,
                    channel_url=("https://t.me/" + Config.REQUIRED_CHANNEL.lstrip("@")) if Config.CHANNEL_GATE else None,
-                   adult_space="La Sainte Culture",
+                   adult_space="La Sainte Culture", referrals_required=Config.REFERRALS_REQUIRED,
                    default_language=language if language in ("fr", "en") else "fr", languages=["fr", "en"],
                    maintenance=maintenance, password_login=Config.ADMIN_PASSWORD_LOGIN,
                    bot_username=Config.TELEGRAM_BOT_USERNAME or None, mini_app_url=Config.TELEGRAM_MINI_APP_URL or None)
