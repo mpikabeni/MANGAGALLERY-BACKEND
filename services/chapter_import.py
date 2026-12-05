@@ -17,7 +17,7 @@ from config import Config
 
 Image.MAX_IMAGE_PIXELS = 120_000_000          # refuse decompression bombs
 
-IMAGE_EXT = {"jpg", "jpeg", "png", "webp", "gif", "bmp"}
+IMAGE_EXT = {"jpg", "jpeg", "jfif", "jpe", "png", "webp", "gif", "bmp", "tif", "tiff"}
 MAX_PAGES = 400                                 # per upload (a chapter holds 500 at most)
 MAX_UNPACKED = 700 * 1024 * 1024                # total size once an archive is opened
 MAX_IMAGE_BYTES = 40 * 1024 * 1024
@@ -210,6 +210,21 @@ def _from_pdf(file_storage):
                 pass
 
 
+def _looks_like_image(stream):
+    """True when Pillow recognises the content as an image, whatever the file name says."""
+    try:
+        stream.seek(0)
+        Image.open(stream)
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            stream.seek(0)
+        except Exception:
+            pass
+
+
 def kind_of(file_storage):
     """'pdf' | 'zip' | 'tar' | 'image' | 'rar' | '7z' | None, from the file's magic bytes (extension as a fallback)."""
     s = file_storage.stream
@@ -229,7 +244,7 @@ def kind_of(file_storage):
         return "7z"
     if ustar == b"ustar" or head.startswith(b"\x1f\x8b"):
         return "tar"
-    if ext_of(name) in IMAGE_EXT:
+    if ext_of(name) in IMAGE_EXT or _looks_like_image(s):      # also images with an unusual or missing extension (phones, messengers)
         return "image"
     return None
 
