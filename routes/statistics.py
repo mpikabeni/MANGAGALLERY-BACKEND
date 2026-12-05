@@ -21,7 +21,7 @@ from database import db
 from models.category import Category
 from models.chapter import Chapter
 from models.comment import Comment
-from models.library import Favorite, ReadEvent, ReadingProgress
+from models.library import Favorite, ReadEvent, ReadingProgress, ReadSession
 from models.manga import TYPE_COMIC, TYPE_MANGA, TYPE_WEBTOON, Manga
 from models.report import Report
 from models.user import User
@@ -107,6 +107,13 @@ def _period(c, model, col, *extra):
     return _count(model, col, c["start"], c["now"], *extra), _count(model, col, c["prev"], c["start"], *extra)
 
 
+def _avg_reading_minutes(c):
+    """Average length (in minutes) of the reading sessions of the period. A session with a single save has no measurable duration and is ignored."""
+    avg = _soft(lambda: db.session.query(db.func.avg(ReadSession.seconds)).filter(
+        ReadSession.started_at >= c["start"], ReadSession.started_at < c["now"], ReadSession.seconds > 0).scalar(), 0)
+    return round(float(avg or 0) / 60, 1)
+
+
 def _s_overview(c):
     opens = ReadEvent.kind == "open"
     users, o_users = _period(c, User, User.created_at)
@@ -120,7 +127,7 @@ def _s_overview(c):
                          "views": _soft(lambda: ReadEvent.query.filter(opens).count(), 0), "views_change": _pct(views, o_views)},
             "performance": {"new_users": users, "new_users_change": _pct(users, o_users),
                             "new_mangas": mangas, "new_mangas_change": _pct(mangas, o_mangas),
-                            "average_views": round(views / total_mangas, 1) if total_mangas else 0, "average_reading_time": 0}}
+                            "average_views": round(views / total_mangas, 1) if total_mangas else 0, "average_reading_time": _avg_reading_minutes(c)}}
 
 
 def _s_activity(c):

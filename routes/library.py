@@ -5,7 +5,7 @@ from flask import Blueprint, jsonify, request
 
 from database import db
 from models.chapter import Chapter
-from models.library import Favorite, ReadEvent, ReadingProgress, UserPref
+from models.library import Favorite, ReadEvent, ReadingProgress, ReadSession, UserPref
 from models.manga import SECTION_ADULT, Manga
 from routes.mangas import _serialize_batch
 from utils.authz import current_user, viewer_adult_ok, viewer_is_admin
@@ -134,6 +134,21 @@ def get_progress(manga_id):
     return jsonify(success=True, progress=_entry(p, manga))
 
 
+def _track_session(uid):
+    """Reading time for the admin statistics: every progress save extends the member's current session (best effort, never blocks)."""
+    try:
+        now = datetime.utcnow()
+        sess = ReadSession.query.filter_by(user_id=uid).order_by(ReadSession.last_at.desc()).first()
+        if sess and (now - sess.last_at).total_seconds() <= ReadSession.SESSION_GAP:
+            sess.seconds = int((now - sess.started_at).total_seconds())
+            sess.last_at = now
+        else:
+            db.session.add(ReadSession(user_id=uid, started_at=now, last_at=now, seconds=0))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+
 @library_bp.put("/progress")
 @require_user
 def save_progress():
@@ -174,6 +189,7 @@ def save_progress():
             return fail("Erreur d'enregistrement", 500)
         p.chapter_id, p.chapter_number, p.page, p.total, p.updated_at = chapter_id, chapter.number, page, total, datetime.utcnow()
         db.session.commit()
+    _track_session(uid)
     if events:                                              # statistics are best effort and in their own transaction: they can never break the reading
         try:
             for kind in events:

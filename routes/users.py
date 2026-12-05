@@ -1,8 +1,13 @@
+import re
+import time
+from datetime import datetime
+
 from flask import Blueprint, jsonify, request
 
 from database import db
 from models.role import Role
 from models.user import User
+from config import Config
 from utils.authz import current_user, is_admin, require_admin
 from utils.http import fail, like_pattern, paginate, search_term
 from utils.security import clean_text, is_safe_url
@@ -30,6 +35,100 @@ def list_users():
     if request.args.get("status") in STATUSES:
         q = q.filter(User.status == request.args["status"])
     return paginate(q.order_by(User.id), lambda u: u.to_dict(), key="users")
+
+
+# ------------------------------------------------------------------ accounts that blocked the bot
+# Telegram has no list of the people who blocked a bot: the only way to know is to try to reach each account. `sendChatAction`
+# ("typing") is used: it sends no message and shows nothing unless that chat is open. The check is done in small batches driven by
+# the admin page (progress bar), so it works with several workers and never runs longer than a request may.
+_PURGEABLE = ("blocked", "deactivated")      # "unreachable" (never pressed Start) are active mini-app users: never purged
+
+
+def _bot_state(description):
+    d = (description or "").lower()
+    if "blocked by the user" in d:
+        return "blocked"
+    if "deactivated" in d:
+        return "deactivated"
+    if "chat not found" in d or "can't initiate" in d or "cannot initiate" in d:
+        return "unreachable"
+    return None
+
+
+def _scan_candidates():
+    q = User.query.filter(User.telegram_id.isnot(None))
+    if Config.ADMIN_TELEGRAM_ID:
+        q = q.filter(User.telegram_id != Config.ADMIN_TELEGRAM_ID)
+    return q
+
+
+@users_bp.get("/bot-status")
+@require_admin
+def bot_status():
+    rows = dict(db.session.query(User.bot_status, db.func.count(User.id)).group_by(User.bot_status).all())
+    total = _scan_candidates().count()
+    return jsonify(success=True, total=total, blocked=rows.get("blocked", 0), deactivated=rows.get("deactivated", 0),
+                   unreachable=rows.get("unreachable", 0), ok=rows.get("ok", 0), unchecked=rows.get(None, 0))
+
+
+@users_bp.post("/bot-scan")
+@require_admin
+def bot_scan():
+    """Checks up to `limit` accounts after `after_id` (≈20 per second, 20 s maximum). Call again with `next_after_id` until it is null."""
+    from services.telegram_service import TelegramError, tg_call
+    if not Config.TELEGRAM_BOT_TOKEN:
+        return fail("Le bot Telegram n'est pas configuré (TELEGRAM_BOT_TOKEN).", 400)
+    data = request.get_json(silent=True) or {}
+    try:
+        after = max(0, int(data.get("after_id") or 0))
+        limit = max(1, min(int(data.get("limit") or 100), 200))
+    except (TypeError, ValueError):
+        return fail("Paramètres invalides")
+    users = _scan_candidates().filter(User.id > after).order_by(User.id).limit(limit).all()
+    t0, done, last, retry = time.time(), 0, after, 0
+    for u in users:
+        if time.time() - t0 > 20:
+            break
+        try:
+            tg_call("sendChatAction", {"chat_id": u.telegram_id, "action": "typing"}, timeout=8)
+            state = "ok"
+        except TelegramError as exc:
+            msg = str(exc)
+            m = re.search(r"retry after (\d+)", msg, re.I)
+            if m:                                                   # Telegram asks us to slow down: stop here, the page waits and resumes
+                retry = int(m.group(1))
+                break
+            state = _bot_state(msg)
+            if state is None:                                       # network hiccup / unknown answer: leave the account as it was
+                last, done = u.id, done + 1
+                continue
+        u.bot_status, u.bot_checked_at = state, datetime.utcnow()
+        last, done = u.id, done + 1
+        time.sleep(0.05)
+    db.session.commit()
+    finished = (not retry) and not _scan_candidates().filter(User.id > last).first()
+    return jsonify(success=True, processed=done, next_after_id=None if finished else last, retry_after=retry)
+
+
+@users_bp.post("/bot-purge")
+@require_admin
+def bot_purge():
+    """Deletes the accounts found blocked / deactivated by the last scan (never the owner, an administrator or a co-administrator)."""
+    wanted = (request.get_json(silent=True) or {}).get("statuses") or list(_PURGEABLE)
+    statuses = [s for s in wanted if s in _PURGEABLE]
+    if not statuses:
+        return fail("Choisis au moins un type de compte.")
+    rows = User.query.filter(User.bot_status.in_(statuses)).all()
+    deleted = 0
+    for u in rows:
+        if _protected(u) or u.is_moderator or (u.role or "") == "admin":
+            continue
+        if u.last_login and u.bot_checked_at and u.last_login > u.bot_checked_at:
+            continue                                                # used the app since the scan: not a dead account
+        db.session.delete(u)
+        deleted += 1
+    db.session.commit()
+    return jsonify(success=True, deleted=deleted, message=f"{deleted} compte(s) supprimé(s)")
 
 
 @users_bp.get("/search")
