@@ -112,6 +112,10 @@ class User(db.Model):
         index=True
     )
 
+    # Résultat du dernier test de joignabilité par le bot (page Utilisateurs de l'admin) : ok | blocked | deactivated | unreachable
+    bot_status = db.Column(db.String(20), nullable=True, index=True)
+    bot_checked_at = db.Column(db.DateTime, nullable=True)
+
     # Co-administrateur ajouté par le propriétaire : peut valider ou refuser les œuvres publiées par les membres
     is_moderator = db.Column(
         db.Boolean,

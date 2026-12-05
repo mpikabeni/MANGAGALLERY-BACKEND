@@ -50,3 +50,16 @@ class ReadEvent(db.Model):
     chapter_id = db.Column(db.Integer, db.ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True)
     kind = db.Column(db.String(10), nullable=False, default="open")          # open | complete
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
+class ReadSession(db.Model):
+    """A reading session: consecutive saves of the reading progress by the same member, less than SESSION_GAP seconds apart.
+    `seconds` is the time between the first and the last save of the session. Feeds "Temps moyen de lecture" in the admin statistics.
+    Written by PUT /library/progress; the table is created automatically at startup."""
+    __tablename__ = "read_sessions"
+    SESSION_GAP = 300          # a pause longer than 5 minutes ends the session
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    started_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    last_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    seconds = db.Column(db.Integer, nullable=False, default=0)
