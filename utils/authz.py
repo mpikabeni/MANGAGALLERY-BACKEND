@@ -28,6 +28,13 @@ def is_admin(user):
     return True
 
 
+def is_moderator(user):
+    """Administrator OR co-administrator added by the owner (may review the works published by the members)."""
+    if not user or user.status != "active":
+        return False
+    return is_admin(user) or bool(user.is_moderator)
+
+
 def _deny(message, status):
     return jsonify(success=False, message=message), status
 
@@ -52,6 +59,19 @@ def require_admin(fn):
             return _deny("Authentification requise", 401)
         if not is_admin(user):
             return _deny("Accès réservé à l'administrateur", 403)
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def require_moderator(fn):
+    @wraps(fn)
+    @jwt_required()
+    def wrapper(*args, **kwargs):
+        user = current_user()
+        if not user or user.status != "active":
+            return _deny("Authentification requise", 401)
+        if not is_moderator(user):
+            return _deny("Accès réservé aux administrateurs", 403)
         return fn(*args, **kwargs)
     return wrapper
 
