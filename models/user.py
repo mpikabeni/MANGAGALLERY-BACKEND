@@ -105,6 +105,20 @@ class User(db.Model):
         nullable=True
     )
 
+    # Parrainage : id du membre dont le lien a servi à l'inscription (défini une seule fois, à la création du compte)
+    referred_by_id = db.Column(
+        db.Integer,
+        nullable=True,
+        index=True
+    )
+
+    # Co-administrateur ajouté par le propriétaire : peut valider ou refuser les œuvres publiées par les membres
+    is_moderator = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False
+    )
+
     # ==================================
     # DATES
     # ==================================
