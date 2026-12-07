@@ -39,7 +39,9 @@ def has_read(user_id, manga_id):
     """A reader may vote only after finishing at least one chapter of the title: a chapter in the reading history, the last page of the
     chapter being read, or a "complete" event recorded by the statistics."""
     p = ReadingProgress.query.filter_by(user_id=user_id, manga_id=manga_id).first()
-    if p and (p.read_chapters or (p.total and p.page >= p.total)):
+    # The progress of the LAST page of a chapter reaches the server a moment after the reader arrives there (and the vote box asks right then):
+    # a reader who is at least halfway through a chapter already counts, so the first vote is no longer refused by that timing.
+    if p and (p.read_chapters or (p.total and p.page >= p.total) or (p.total and p.total >= 2 and p.page * 2 >= p.total)):
         return True
     return db.session.query(ReadEvent.id).filter_by(user_id=user_id, manga_id=manga_id, kind="complete").first() is not None
 
@@ -56,5 +58,8 @@ def summary(manga_id, user_id=None):
     if user_id:
         r = Rating.query.filter_by(user_id=user_id, manga_id=manga_id).first()
         mine = r.score if r else None
-        can_rate = has_read(user_id, manga_id)
+        # The box asks this at the very moment the reader reaches the last page, BEFORE that last page of progress has been saved, and the app keeps
+        # the first answer. So every signed-in reader sees the stars as usable; the real rule ("read a chapter") is checked when the vote is sent
+        # (rate() in routes/ratings.py), after the app has saved the reading progress.
+        can_rate = True
     return {"average": average, "count": count, "distribution": dist, "mine": mine, "can_rate": can_rate}

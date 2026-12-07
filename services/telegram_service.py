@@ -81,16 +81,19 @@ def setup_bot():
     """Commands (FR/EN) + the menu button that opens the mini app."""
     tg_call("setMyCommands", {"commands": [
         {"command": "start", "description": "Open " + Config.APP_NAME},
+        {"command": "planning", "description": "Upcoming manga & webtoon releases"},
         {"command": "help", "description": "Help"},
         {"command": "version", "description": "Version"}]})
     tg_call("setMyCommands", {"language_code": "fr", "commands": [
         {"command": "start", "description": "Ouvrir " + Config.APP_NAME},
+        {"command": "planning", "description": "Sorties manga & webtoon de la semaine / du mois"},
         {"command": "help", "description": "Aide"},
         {"command": "version", "description": "Version"}]})
     if Config.ADMIN_TELEGRAM_ID:                    # owner-only commands: shown in the owner's private chat only
         try:
             tg_call("setMyCommands", {"scope": {"type": "chat", "chat_id": Config.ADMIN_TELEGRAM_ID}, "commands": [
                 {"command": "start", "description": "Ouvrir " + Config.APP_NAME},
+                {"command": "planning", "description": "Sorties manga & webtoon de la semaine / du mois"},
                 {"command": "annonce", "description": "Écrire une annonce (emojis premium + photos)"},
                 {"command": "envoyer", "description": "Aperçu puis envoi de l'annonce"},
                 {"command": "annuler", "description": "Annuler l'annonce en cours"},
@@ -186,11 +189,14 @@ TEXTS = {
         "channel_btn": '📢 Canal {channel}',
         "open": "🚀 Ouvrir Manga Gallery FR",
         "help": ("<b>Manga Gallery FR — {version}</b>\n\nLis mangas, webtoons et bandes dessinées dans Telegram, avec l'espace adulte "
-                 "« La Sainte Culture » (18+) en plus.\n\n/start — ouvrir l'application\n/help — cette aide\n/version — version\n\n"
+                 "« La Sainte Culture » (18+) en plus.\n\n/start — ouvrir l'application\n/planning — sorties de la semaine / du mois\n/help — cette aide\n/version — version\n\n"
                  "Une question ou une suggestion ? Écris-nous sur {channel}.\n\nUn projet Nexa"),
         "version": "Manga Gallery FR — {version}",
         "error": "Service momentanément indisponible. Réessaie dans un instant.",
         "no_url": "L'application n'est pas encore configurée. Reviens bientôt.",
+        "plan_loading": "⏳ Je consulte MangaDex…",
+        "plan_error": "MangaDex est injoignable pour le moment. Réessaie dans un instant.",
+        "week": "📅 Semaine", "month": "🗓 Mois", "all": "Tout", "manga": "📖 Manga", "webtoon": "📱 Webtoon",
     },
     "en": {
         "gate_title": "Join the Nexa channel first",
@@ -206,11 +212,14 @@ TEXTS = {
         "channel_btn": '📢 Channel {channel}',
         "open": "🚀 Open Manga Gallery FR",
         "help": ("<b>Manga Gallery FR — {version}</b>\n\nRead manga, webtoons and comics in Telegram, plus the adult space "
-                 "“La Sainte Culture” (18+).\n\n/start — open the app\n/help — this help\n/version — version\n\n"
+                 "“La Sainte Culture” (18+).\n\n/start — open the app\n/planning — releases of the week / month\n/help — this help\n/version — version\n\n"
                  "A question or a suggestion? Write to us on {channel}.\n\nA Nexa project"),
         "version": "Manga Gallery FR — {version}",
         "error": "Service temporarily unavailable. Please try again in a moment.",
         "no_url": "The app is not configured yet. Please come back soon.",
+        "plan_loading": "⏳ Checking MangaDex…",
+        "plan_error": "MangaDex is unreachable right now. Please try again in a moment.",
+        "week": "📅 Week", "month": "🗓 Month", "all": "All", "manga": "📖 Manga", "webtoon": "📱 Webtoon",
     },
 }
 
@@ -280,6 +289,89 @@ def _start_flow(chat_id, tg_user, ref=""):
             log.exception("Could not even send the error message")
 
 
+# ------------------------------------------------------------------ /planning (sorties MangaDex)
+CALLBACK_PLAN = "nx:plan:"          # nx:plan:<w|m>:<a|m|w>:<page>
+
+
+def _plan_markup(lang, period, kind, page, total):
+    mark = lambda label, on: ("• " + label) if on else label
+    rows = [
+        [{"text": mark(_t(lang, "week"), period == "w"), "callback_data": f"{CALLBACK_PLAN}w:{kind}:0"},
+         {"text": mark(_t(lang, "month"), period == "m"), "callback_data": f"{CALLBACK_PLAN}m:{kind}:0"}],
+        [{"text": mark(_t(lang, k), kind == code), "callback_data": f"{CALLBACK_PLAN}{period}:{code}:0"}
+         for code, k in (("a", "all"), ("m", "manga"), ("w", "webtoon"))],
+    ]
+    if total > 1:
+        rows.append([{"text": "◀", "callback_data": f"{CALLBACK_PLAN}{period}:{kind}:{(page - 1) % total}"},
+                     {"text": f"{page + 1}/{total}", "callback_data": CALLBACK_PLAN + "noop"},
+                     {"text": "▶", "callback_data": f"{CALLBACK_PLAN}{period}:{kind}:{(page + 1) % total}"}])
+    return {"inline_keyboard": rows}
+
+
+def _plan_view(lang, period, kind, page):
+    """-> (texte, clavier). Lève MangaDexError si MangaDex ne répond pas."""
+    from services import schedule
+    pages = schedule.render(schedule.PERIODS[period], schedule.KINDS[kind], lang)
+    page = max(0, min(page, len(pages) - 1))
+    return pages[page], _plan_markup(lang, period, kind, page, len(pages)), page
+
+
+def send_planning(chat_id, lang, period="w", kind="a"):
+    from services.mangadex import MangaDexError
+    try:
+        loading = _send(chat_id, _t(lang, "plan_loading"))
+    except TelegramError:
+        log.exception("planning: could not send the loading message")
+        return
+    try:
+        text, markup, _ = _plan_view(lang, period, kind, 0)
+    except MangaDexError as exc:
+        log.warning("planning: MangaDex error: %s", exc)
+        text, markup = _t(lang, "plan_error"), None
+    except Exception:
+        log.exception("planning failed")
+        text, markup = _t(lang, "error"), None
+    payload = {"chat_id": chat_id, "message_id": loading["message_id"], "text": text, "parse_mode": "HTML",
+               "disable_web_page_preview": True}
+    if markup:
+        payload["reply_markup"] = markup
+    try:
+        tg_call("editMessageText", payload)
+    except TelegramError:
+        log.exception("planning: could not display the result")
+
+
+def handle_planning_callback(cb):
+    from services.mangadex import MangaDexError
+    tg_user = cb.get("from") or {}
+    msg = cb.get("message") or {}
+    chat_id, message_id = (msg.get("chat") or {}).get("id"), msg.get("message_id")
+    lang = _lang(tg_user)
+    parts = (cb.get("data") or "")[len(CALLBACK_PLAN):].split(":")
+    try:
+        tg_call("answerCallbackQuery", {"callback_query_id": cb["id"]})
+    except TelegramError:
+        pass
+    if len(parts) != 3 or parts[0] not in ("w", "m") or parts[1] not in ("a", "m", "w") or not parts[2].isdigit():
+        return                                                      # "noop" (page counter) or a forged value
+    if not (chat_id and message_id):
+        return
+    try:
+        text, markup, _ = _plan_view(lang, parts[0], parts[1], int(parts[2]))
+    except MangaDexError as exc:
+        log.warning("planning callback: MangaDex error: %s", exc)
+        text, markup = _t(lang, "plan_error"), None
+    try:
+        payload = {"chat_id": chat_id, "message_id": message_id, "text": text, "parse_mode": "HTML",
+                   "disable_web_page_preview": True}
+        if markup:
+            payload["reply_markup"] = markup
+        tg_call("editMessageText", payload)
+    except TelegramError as exc:
+        if "not modified" not in str(exc).lower():
+            log.exception("planning callback: edit failed")
+
+
 def handle_update(update):
     if not isinstance(update, dict):
         return
@@ -291,6 +383,14 @@ def handle_update(update):
             if tg_user.get("id") and is_owner(tg_user["id"]):
                 from services import broadcast
                 broadcast.handle_callback(cb)
+            return
+        if (cb.get("data") or "").startswith(CALLBACK_PLAN):
+            if tg_user.get("id"):
+                try:
+                    if _allowed(tg_user["id"]):
+                        handle_planning_callback(cb)
+                except TelegramError:
+                    log.exception("planning callback: membership check failed")
             return
         msg = cb.get("message") or {}
         chat_id = (msg.get("chat") or {}).get("id") or tg_user.get("id")
@@ -330,6 +430,17 @@ def handle_update(update):
     if command == "/start":
         parts = text.split(maxsplit=1)
         _start_flow(chat["id"], tg_user, _clean_ref(parts[1] if len(parts) > 1 else ""))
+    elif command == "/planning":
+        try:
+            allowed = _allowed(tg_user["id"])
+        except TelegramError:
+            log.exception("Channel membership check failed (is the bot an admin of %s ?)", channel_username())
+            _send(chat["id"], _t(lang, "error"))
+            return
+        if allowed:
+            send_planning(chat["id"], lang)
+        else:
+            send_gate(chat["id"], lang)
     elif command == "/help":
         _send(chat["id"], _t(lang, "help"))
     elif command == "/version":
