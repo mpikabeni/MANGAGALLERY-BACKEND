@@ -15,17 +15,20 @@ def current_user():
     return User.query.get(user_id)
 
 
-def is_admin(user):
-    """The one and only administrator.
-
-    Requires the admin role AND, when ADMIN_TELEGRAM_ID is configured, that exact Telegram id.
-    A role string in the database alone is never enough.
-    """
+def is_owner(user):
+    """Le propriétaire : rôle admin ET, si ADMIN_TELEGRAM_ID est défini, exactement cet identifiant Telegram."""
     if not user or user.status != "active" or user.role != "admin":
         return False
     if Config.ADMIN_TELEGRAM_ID:
         return user.telegram_id == Config.ADMIN_TELEGRAM_ID
     return True
+
+
+def is_admin(user):
+    """Le propriétaire OU un administrateur qu'il a ajouté (colonne is_full_admin)."""
+    if not user or user.status != "active":
+        return False
+    return is_owner(user) or bool(user.is_full_admin)
 
 
 def is_moderator(user):
@@ -59,6 +62,19 @@ def require_admin(fn):
             return _deny("Authentification requise", 401)
         if not is_admin(user):
             return _deny("Accès réservé à l'administrateur", 403)
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def require_owner(fn):
+    @wraps(fn)
+    @jwt_required()
+    def wrapper(*args, **kwargs):
+        user = current_user()
+        if not user or user.status != "active":
+            return _deny("Authentification requise", 401)
+        if not is_owner(user):
+            return _deny("Réservé au propriétaire de l'application", 403)
         return fn(*args, **kwargs)
     return wrapper
 
