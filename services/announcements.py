@@ -11,6 +11,8 @@ from datetime import datetime
 from flask import current_app
 
 from config import Config
+from models.library import Favorite
+from services import app_settings
 from database import db
 from models.chapter import Chapter
 from models.manga import SECTION_ADULT, Manga
@@ -34,22 +36,52 @@ def chapter_stats(manga_id):
 
 def maybe_announce(manga):
     """Call after chapters were saved. Returns True when an announcement was started."""
-    if manga.announced_at or manga.visibility != "public":
+    if manga.visibility != "public":
         return False
-    if chapter_stats(manga.id)[0] == 0:
+    count, _, last = chapter_stats(manga.id)
+    if count == 0:
+        return False
+    if manga.announced_at:
+        _new_chapters(manga, last)
         return False
     manga.coming_soon = False                         # it is readable now: out of the "Bientôt" shelf
     manga.announced_at = datetime.utcnow()           # set BEFORE sending: no duplicate even if two requests race
+    manga.notified_chapter = float(last)
     db.session.commit()
+    if not app_settings.enabled("new_manga_notifications"):
+        return False
     app = current_app._get_current_object()
     threading.Thread(target=_announce, args=(app, manga.id), name="announce", daemon=True).start()
     return True
+
+
+def _new_chapters(manga, last):
+    """Titre déjà annoncé : prévient (dans l'application) les personnes qui l'ont en favori."""
+    previous, last = manga.notified_chapter, float(last)
+    if previous is not None and last <= previous:
+        return
+    manga.notified_chapter = last
+    db.session.commit()
+    # previous vide = titre antérieur à cette mise à jour : on enregistre le point de départ sans rien envoyer
+    if previous is None or not app_settings.enabled("new_chapter_notifications"):
+        return
+    try:
+        fans = {f.user_id for f in Favorite.query.filter_by(manga_id=manga.id).all()}
+        ids = [uid for uid, _ in _recipients(manga.section == SECTION_ADULT) if uid in fans]
+        db.session.bulk_save_objects([Notification(user_id=uid, title=f"📖 Nouveau chapitre : {manga.title}"[:200],
+                                                   message=f"Le chapitre {_num(last)} est disponible.", type="manga",
+                                                   data={"manga_id": manga.id, "section": manga.section}) for uid in ids])
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        log.exception("New chapter notification failed")
 
 
 def _recipients(adult):
     q = User.query.filter(User.status == "active")
     if adult:
         cond = User.adult_confirmed_at.isnot(None)
+        cond = db.or_(cond, User.is_full_admin.is_(True))
         if Config.ADMIN_TELEGRAM_ID:
             cond = db.or_(cond, User.telegram_id == Config.ADMIN_TELEGRAM_ID)
         q = q.filter(cond)
