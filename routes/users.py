@@ -121,7 +121,7 @@ def bot_purge():
     rows = User.query.filter(User.bot_status.in_(statuses)).all()
     deleted = 0
     for u in rows:
-        if _protected(u) or u.is_moderator or (u.role or "") == "admin":
+        if _protected(u) or u.is_moderator or u.is_full_admin or (u.role or "") == "admin":
             continue
         if u.last_login and u.bot_checked_at and u.last_login > u.bot_checked_at:
             continue                                                # used the app since the scan: not a dead account

@@ -15,7 +15,8 @@ from models.settings import Settings
 from models.user import User
 from services.telegram_service import TelegramError, channel_url, is_channel_member, is_owner
 from services.user_service import parse_ref, upsert_telegram_user
-from utils.authz import current_user, is_admin, is_moderator
+from utils.authz import current_user, is_admin, is_moderator, is_owner as is_owner_user
+from services import app_settings
 from utils.http import fail
 from utils.security import InitDataError, limiter, verify_init_data
 
@@ -32,6 +33,7 @@ def _public_user(user):
     data = user.to_dict()
     data["is_admin"] = is_admin(user)
     data["is_moderator"] = is_moderator(user)
+    data["is_owner"] = is_owner_user(user)
     return data
 
 
@@ -44,6 +46,8 @@ def _tokens(user):
 def _gate(telegram_id):
     """Return an error response if this Telegram user may not enter, else None."""
     if is_owner(telegram_id) or not Config.CHANNEL_GATE:
+        return None
+    if is_admin(User.query.filter_by(telegram_id=int(telegram_id)).first()):
         return None
     try:
         if not is_channel_member(telegram_id):
@@ -86,8 +90,10 @@ def telegram_login():
 
     settings = Settings.query.first()
     owner = is_owner(tg_user["id"])
-    if settings and settings.maintenance_mode and not owner:
-        return fail("Maintenance en cours.", 503, code="MAINTENANCE")
+    if settings and settings.maintenance_mode and not owner and \
+            not is_admin(User.query.filter_by(telegram_id=int(tg_user["id"])).first()):
+        message = app_settings.prefs_of(settings)["maintenance_message"]
+        return fail(message or "Maintenance en cours.", 503, code="MAINTENANCE", maintenance_message=message)
 
     existed = User.query.filter_by(telegram_id=int(tg_user["id"])).first() is not None
     user = upsert_telegram_user(tg_user, allow_create=bool(owner or not settings or settings.registration_enabled), ref=parse_ref(data.get("ref")))
@@ -109,7 +115,7 @@ def password_login():
     data = request.get_json(silent=True) or {}
     username = str(data.get("username", "")).strip()[:100]
     password = str(data.get("password", ""))[:256]
-    if not (limiter.allow(f"pw-ip:{_client_ip()}", 10, 600) and limiter.allow(f"pw-user:{username.lower()}", 5, 900)):
+    if not (limiter.allow(f"pw-ip:{_client_ip()}", 10, 600) and limiter.allow(f"pw-user:{username.lower()}", int(app_settings.snapshot()["max_login_attempts"]), 900)):
         return fail("Trop de tentatives. Réessaie plus tard.", 429, code="RATE_LIMITED")
 
     global _DUMMY_HASH

@@ -1,3 +1,7 @@
+from config import Config
+from models.notification import Notification
+from models.user import User
+from services import app_settings
 from flask import Blueprint, jsonify, request
 
 from database import db
@@ -95,7 +99,26 @@ def create_comment():
     c = Comment(user_id=user.id, manga_id=manga_id, chapter_id=chapter_id, content=content, status="published")
     db.session.add(c)
     db.session.commit()
+    _tell_admins(c, user)
     return jsonify(success=True, message="Commentaire ajouté", comment=_batch([c])[0]), 201
+
+
+def _tell_admins(comment, author):
+    """Notification « nouveau commentaire » aux administrateurs (réglable dans Paramètres)."""
+    if not app_settings.enabled("comment_notifications"):
+        return
+    try:
+        cond = User.is_full_admin.is_(True)
+        if Config.ADMIN_TELEGRAM_ID:
+            cond = db.or_(cond, User.telegram_id == Config.ADMIN_TELEGRAM_ID)
+        for admin in User.query.filter(User.status == "active", cond).all():
+            if admin.id != author.id:
+                db.session.add(Notification(user_id=admin.id, title="💬 Nouveau commentaire", type="user",
+                                            message=f"{author.display_name()} : {comment.content[:140]}",
+                                            data={"manga_id": comment.manga_id} if comment.manga_id else {}))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
 
 
 @comments_bp.put("/<int:comment_id>")

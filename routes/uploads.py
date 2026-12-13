@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, Response, current_app, jsonify, request
 
 from config import Config
+from services import app_settings
 from database import db
 from models.chapter import Chapter
 from models.manga import Manga
@@ -297,7 +298,7 @@ def storage_usage():
 def alert_admin_if_needed(usage):
     """One Telegram message to the administrator when the storage crosses 80 % and again at 95 %."""
     level = 95 if usage["percent"] >= 95 else 80 if usage["percent"] >= 80 else 0
-    if level > _ALERT["level"] and Config.TELEGRAM_BOT_TOKEN and Config.ADMIN_TELEGRAM_ID:
+    if level > _ALERT["level"] and Config.TELEGRAM_BOT_TOKEN and Config.ADMIN_TELEGRAM_ID and app_settings.enabled("system_notifications"):
         try:
             from services.telegram_service import tg_call
             mb = lambda b: f"{b / 1048576:.0f} Mo"

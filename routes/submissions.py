@@ -28,7 +28,8 @@ from models.user import User
 from routes.uploads import (FULL_MESSAGE, STALE_SECONDS, URL_ID_RE, _public_base, _public_url, _run_job, _save, _widths,
                             release_urls, storage_full)
 from services.chapter_import import ImportFailure, ensure_supported, kind_of, natural_key
-from utils.authz import current_user, is_admin, is_moderator, require_admin, require_moderator, require_user
+from services.app_settings import log_event
+from utils.authz import current_user, is_admin, is_moderator, is_owner, require_moderator, require_owner, require_user
 from utils.http import fail, paginate
 from utils.security import clean_multiline, clean_text, limiter
 from utils.slug import slugify, unique_slug
@@ -68,7 +69,7 @@ def _locked():
 # ------------------------------------------------------------------ background notifications (never block a request)
 def _staff():
     q = User.query.filter(User.status == "active")
-    cond = User.is_moderator.is_(True)
+    cond = db.or_(User.is_moderator.is_(True), User.is_full_admin.is_(True))
     if Config.ADMIN_TELEGRAM_ID:
         cond = db.or_(cond, User.telegram_id == Config.ADMIN_TELEGRAM_ID)
     return q.filter(cond).all()
@@ -110,7 +111,7 @@ def me():
     recent = User.query.filter(User.referred_by_id == user.id, User.status == "active").order_by(User.created_at.desc()).limit(5).all()
     pending_review = Submission.query.filter_by(status="pending").count() if is_moderator(user) else 0
     return jsonify(success=True, referrals=count, required=need, eligible=can_publish(user), link=referral_link(user),
-                   recent=[u.to_public() for u in recent], is_moderator=is_moderator(user), is_owner=is_admin(user),
+                   recent=[u.to_public() for u in recent], is_moderator=is_moderator(user), is_owner=is_owner(user), is_admin=is_admin(user),
                    pending_review=pending_review, max_pages=Config.SUBMISSION_MAX_PAGES)
 
 
@@ -423,7 +424,7 @@ def reject(sub_id):
     return jsonify(success=True, submission=_with_author(sub))
 
 
-# ------------------------------------------------------------------ co-administrators (owner only)
+# ------------------------------------------------------------------ administrateurs et modérateurs (propriétaire uniquement)
 def _find_user(raw):
     raw = str(raw or "").strip().lstrip("@")[:100]
     if not raw:
@@ -433,37 +434,50 @@ def _find_user(raw):
     return User.query.filter(db.func.lower(User.username) == raw.lower()).first()
 
 
+def _staff_dict(u):
+    return {**u.to_public(), "username": u.username if u.username and not u.username.startswith("tg_") else None,
+            "level": "admin" if u.is_full_admin else "moderator"}
+
+
 @submissions_bp.get("/moderators")
-@require_admin
+@require_owner
 def moderators():
-    rows = User.query.filter(User.is_moderator.is_(True)).order_by(User.created_at.asc()).all()
-    return jsonify(success=True, items=[{**u.to_public(), "username": u.username if u.username and not u.username.startswith("tg_") else None} for u in rows])
+    rows = User.query.filter(db.or_(User.is_moderator.is_(True), User.is_full_admin.is_(True))).order_by(User.created_at.asc()).all()
+    return jsonify(success=True, items=[_staff_dict(u) for u in rows if not is_owner(u)])
 
 
 @submissions_bp.post("/moderators")
-@require_admin
+@require_owner
 def add_moderator():
-    u = _find_user((request.get_json(silent=True) or {}).get("user"))
+    data = request.get_json(silent=True) or {}
+    level = "admin" if data.get("level") == "admin" else "moderator"
+    u = _find_user(data.get("user"))
     if not u:
         return fail("Aucun membre trouvé. La personne doit d'abord avoir ouvert Manga Gallery FR. Entre son @pseudo ou son identifiant Telegram.", 404)
-    if is_admin(u):
-        return fail("C'est déjà toi, l'administrateur principal.", 409)
+    if is_owner(u):
+        return fail("C'est déjà toi, le propriétaire.", 409)
     if u.status != "active":
         return fail("Ce compte est désactivé.", 409)
-    u.is_moderator = True
-    _notify(u.id, "🛡️ Tu es administrateur", "Tu peux maintenant valider ou refuser les œuvres publiées par les membres (Réglages → Œuvres à valider).")
+    u.is_full_admin = level == "admin"
+    u.is_moderator = True                                  # un administrateur peut aussi valider les œuvres
+    what = ("Tu as maintenant accès à toute l'administration (Réglages → Panneau d'administration)." if level == "admin"
+            else "Tu peux maintenant valider ou refuser les œuvres publiées par les membres (Réglages → Œuvres à valider).")
+    title = "🛡️ Tu es administrateur" if level == "admin" else "🛡️ Tu es modérateur"
+    _notify(u.id, title, what)
     db.session.commit()
+    log_event("success", "Administrateur ajouté" if level == "admin" else "Modérateur ajouté", u.display_name())
     if u.telegram_id:
-        _bot_message(current_app._get_current_object(), [u.telegram_id], "🛡️ <b>Tu es maintenant administrateur</b>\nTu peux valider les œuvres publiées par les membres.", go="review")
-    return jsonify(success=True, user={**u.to_public(), "username": u.username})
+        _bot_message(current_app._get_current_object(), [u.telegram_id], f"<b>{title}</b>\n{what}", go="review")
+    return jsonify(success=True, user=_staff_dict(u))
 
 
 @submissions_bp.delete("/moderators/<int:user_id>")
-@require_admin
+@require_owner
 def remove_moderator(user_id):
     u = User.query.get(user_id)
-    if not u or not u.is_moderator:
+    if not u or not (u.is_moderator or u.is_full_admin) or is_owner(u):
         return fail("Administrateur introuvable", 404)
-    u.is_moderator = False
+    u.is_moderator = u.is_full_admin = False
     db.session.commit()
+    log_event("warning", "Accès administrateur retiré", u.display_name())
     return jsonify(success=True)
