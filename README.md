@@ -205,3 +205,42 @@ Commandes réservées au propriétaire (`ADMIN_TELEGRAM_ID`), dans la conversati
 - **Emojis premium** : Telegram les autorise pour un bot seulement si **le propriétaire du bot a Telegram Premium** (Bot API 9.4), et jamais dans un canal. Les lecteurs sans Premium voient l'emoji classique de remplacement. Si Telegram les refuse, l'annonce part automatiquement avec des emojis simples.
 - Une photo avec légende : 1024 caractères maximum (limite Telegram).
 - Au démarrage, le bot enregistre ces commandes dans ton chat uniquement (il faut avoir ouvert le bot une fois). Le brouillon est stocké dans la table `broadcast_items`, créée automatiquement.
+
+
+## Planning des sorties (`/planning`)
+
+Commande du bot, ouverte à tous les membres du canal (pas de changement dans la mini app) : `/planning` affiche les sorties MangaDex
+**à venir** pour la semaine (jusqu'à dimanche) ou le mois en cours, regroupées par jour, avec l'heure, le titre (lien MangaDex) et le numéro
+de chapitre. Boutons : **Semaine / Mois**, **Tout / Manga / Webtoon**, et ◀ ▶ quand la liste dépasse un message.
+
+- Manga = origine japonaise ; webtoon = origine coréenne ou chinoise (manhwa / manhua). Le contenu adulte est toujours exclu.
+- Source : `GET /chapter` de MangaDex avec `includeFuturePublishAt=1`. MangaDex ne montre **que les chapitres programmés à l'avance par les
+  groupes de scan** : un titre sans chapitre programmé n'apparaît pas, le planning peut donc être court.
+- Résultats gardés 15 minutes en mémoire (changer de page ou de filtre n'appelle pas MangaDex à nouveau).
+- Variables : `SCHEDULE_LANG` (défaut `fr`) et `SCHEDULE_TIMEZONE` (défaut `Africa/Brazzaville`).
+- Après déploiement, la commande apparaît dans le menu du bot au redémarrage (`setMyCommands`) ; sinon `python bot.py --setup`.
+
+
+## Base de données : Prisma Postgres + base de secours
+
+Prisma Postgres est un PostgreSQL classique : le backend (SQLAlchemy + psycopg 3) n'a pas besoin du Prisma ORM, seule l'adresse change.
+
+### Passer sur Prisma Postgres
+1. Console Prisma → ta base → **Connect** → copie l'adresse **TCP** (`postgres://USER:PASSWORD@pooled.db.prisma.io:5432/postgres?sslmode=require`).
+   L'adresse `prisma+postgres://` (Accelerate) est refusée avec un message explicite. `sslmode=require` est ajouté automatiquement s'il manque.
+2. Copie les données de l'ancienne base (avec l'adresse **directe** `db.prisma.io`, plus sûre pour ce genre d'opération) :
+   `python scripts/db_copy.py --from "postgresql://ANCIENNE..." --to "postgres://USER:PASS@db.prisma.io:5432/postgres?sslmode=require"`
+3. Dans Render, remplace `DATABASE_URL` par l'adresse Prisma (poolée ou directe) et redéploie.
+4. Mets `DB_CAPACITY_MB` à la taille réelle de ton offre Prisma : les images des chapitres sont stockées dans la base, la jauge de stockage s'en sert.
+
+### Base de secours
+Renseigne `BACKUP_DATABASE_URL` avec **une autre base PostgreSQL**, de préférence chez un autre hébergeur.
+- **Copie automatique** : toutes les `DB_SYNC_HOURS` heures (6 par défaut), la principale est copiée dans la secours (lignes ajoutées, modifiées, supprimées ;
+  les fichiers binaires déjà copiés ne sont pas renvoyés). Render gratuit s'endort : la copie tourne quand le serveur est éveillé. Bouton / appel manuel :
+  `POST /api/maintenance/database/sync` (admin) ; état : `GET /api/maintenance/database`.
+- **Bascule automatique** : si la principale refuse `DB_FAILOVER_TRIES` connexions de suite, le serveur travaille sur la secours (`/health` indique
+  `database_active: "backup"` et passe en `degraded`). Il y reste jusqu'au prochain redémarrage (pas d'aller-retour entre deux bases différentes).
+- **Retour à la normale** : quand la principale remarche, rapatrie d'abord ce qui a été écrit pendant la panne, puis redémarre le service :
+  `python scripts/db_copy.py --from backup --to primary`
+- Pendant la bascule, la copie principale → secours est **désactivée** (elle écraserait des données récentes par des données plus anciennes).
+- Limite : ce que les membres écrivent entre la dernière copie et la panne n'est pas dans la secours (jusqu'à `DB_SYNC_HOURS` heures de retard).

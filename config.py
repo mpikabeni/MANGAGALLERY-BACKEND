@@ -1,6 +1,7 @@
 """Manga Gallery FR - configuration (everything comes from environment variables)."""
 import os
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from dotenv import load_dotenv
 
@@ -28,14 +29,41 @@ def _int(name, default=None):
         raise RuntimeError(f"{name} doit être un nombre entier")
 
 
-def _database_url():
-    url = os.getenv("DATABASE_URL", "").strip()
+def normalize_db_url(raw):
+    """Any PostgreSQL address (Prisma Postgres, Render, Neon...) -> SQLAlchemy + psycopg3 address.
+
+    Prisma Postgres is plain PostgreSQL over TCP: use the string of the Prisma Console (direct: db.prisma.io, pooled: pooled.db.prisma.io).
+    The hosted Accelerate address (prisma+postgres://) is an HTTP API and cannot be used here. SSL is mandatory at Prisma:
+    sslmode=require is added when missing, and an empty database name becomes "postgres".
+    """
+    url = (raw or "").strip()
+    if not url:
+        return ""
+    if url.startswith("prisma+postgres://"):
+        raise RuntimeError("L'adresse prisma+postgres:// (Accelerate) ne fonctionne pas avec ce backend. Dans la console Prisma, copie l'adresse "
+                           "TCP : postgres://USER:PASSWORD@db.prisma.io:5432/postgres?sslmode=require")
     # Render/Heroku give postgres:// or postgresql:// ; SQLAlchemy + psycopg3 needs the driver name.
     if url.startswith("postgres://"):
         url = "postgresql+psycopg://" + url[len("postgres://"):]
     elif url.startswith("postgresql://"):
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    parts = urlsplit(url)
+    if (parts.hostname or "").endswith("prisma.io"):
+        query = parts.query if "sslmode=" in parts.query else (parts.query + "&" if parts.query else "") + "sslmode=require"
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path if parts.path not in ("", "/") else "/postgres", query, parts.fragment))
     return url
+
+
+def _database_url():
+    return normalize_db_url(os.getenv("DATABASE_URL", ""))
+
+
+def engine_options(url):
+    opts = {"pool_pre_ping": True, "pool_recycle": 280}
+    if url.startswith("postgresql"):
+        # prepare_threshold=None: no server-side prepared statements, which a connection pooler (pooled.db.prisma.io) does not allow.
+        opts.update(pool_size=5, max_overflow=5, connect_args={"prepare_threshold": None, "connect_timeout": 10})
+    return opts
 
 
 class Config:
@@ -59,7 +87,12 @@ class Config:
     DATABASE_URL = _database_url()
     SQLALCHEMY_DATABASE_URI = DATABASE_URL
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True, "pool_recycle": 280}
+    SQLALCHEMY_ENGINE_OPTIONS = engine_options(DATABASE_URL)
+
+    # ---- backup database ("base secours"): any other PostgreSQL. Empty = no backup, no failover.
+    BACKUP_DATABASE_URL = normalize_db_url(os.getenv("BACKUP_DATABASE_URL", ""))
+    DB_SYNC_HOURS = _int("DB_SYNC_HOURS", 6) or 0      # copy primary -> backup every N hours (0 = never, button / script only)
+    DB_FAILOVER_TRIES = min(5, max(1, _int("DB_FAILOVER_TRIES", 3) or 3))   # failed connection attempts on the primary before switching
 
     # ---- uploads / pagination
     MAX_CONTENT_LENGTH = 250 * 1024 * 1024   # chapters are uploaded as PDF / CBZ / many images
@@ -101,6 +134,10 @@ class Config:
     BOT_AUTO_SETUP = _bool("BOT_AUTO_SETUP", "true" if os.getenv("APP_ENV", "development") == "production" else "false")
     TELEGRAM_INITDATA_MAX_AGE = _int("TELEGRAM_INITDATA_MAX_AGE", 86400)
 
+    # ---- /planning du bot : sorties MangaDex de la semaine / du mois
+    SCHEDULE_LANG = os.getenv("SCHEDULE_LANG", "fr").strip().lower() or "fr"                       # langue des chapitres (fr, en, es...)
+    SCHEDULE_TIMEZONE = os.getenv("SCHEDULE_TIMEZONE", "Africa/Brazzaville").strip() or "Africa/Brazzaville"   # fuseau des jours / heures affichés
+
     # ---- parrainage et publication par les membres
     REFERRALS_REQUIRED = _int("REFERRALS_REQUIRED", 20) or 0          # personnes à inviter avant de pouvoir publier (0 = ouvert à tous)
     SUBMISSION_MAX_PAGES = _int("SUBMISSION_MAX_PAGES", 80) or 80     # pages maximum par œuvre envoyée par un membre
@@ -126,6 +163,11 @@ def validate_config():
     missing = [k for k in ("SECRET_KEY", "JWT_SECRET_KEY", "DATABASE_URL") if not getattr(Config, k)]
     if missing:
         raise RuntimeError("Configuration manquante : " + ", ".join(missing))
+
+    if Config.BACKUP_DATABASE_URL and Config.BACKUP_DATABASE_URL == Config.DATABASE_URL:
+        raise RuntimeError("BACKUP_DATABASE_URL doit être une AUTRE base que DATABASE_URL")
+    if Config.BACKUP_DATABASE_URL and not Config.DATABASE_URL.startswith("postgresql"):
+        raise RuntimeError("La base de secours exige une base principale PostgreSQL")
 
     if Config.APP_ENV == "production":
         weak = [k for k in ("SECRET_KEY", "JWT_SECRET_KEY") if _weak(getattr(Config, k))]

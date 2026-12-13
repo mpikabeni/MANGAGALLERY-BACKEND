@@ -17,8 +17,12 @@ services:
       - key: TELEGRAM_WEBHOOK_SECRET
         generateValue: true
       # to fill in the Render dashboard (never commit them):
-      - key: DATABASE_URL
+      - key: DATABASE_URL            # Prisma Postgres (adresse TCP, sslmode=require)
         sync: false
+      - key: BACKUP_DATABASE_URL     # base de secours (optionnel)
+        sync: false
+      - key: DB_SYNC_HOURS
+        value: "6"
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_BOT_USERNAME

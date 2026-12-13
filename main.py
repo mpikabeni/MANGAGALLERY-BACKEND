@@ -4,23 +4,28 @@ import logging
 import threading
 import time
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_cors import CORS
-from flask_jwt_extended import JWTManager
+from flask_jwt_extended import JWTManager, verify_jwt_in_request
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import Config, validate_config
 from database import db, init_database
+from services import app_settings
+from utils.authz import current_user, is_admin
 
 # Import every model before create_all / mapper configuration.
 from models import (Admin, Category, Chapter, Comment, Favorite, Manga, Media, Notification, Rating, BroadcastItem, ReadingProgress,  # noqa: F401
-                    Report, Role, Settings, Submission, User, UserBlob, UserJob, UserPref)
+                    Report, Role, Settings, Submission, SystemLog, User, UserBlob, UserJob, UserPref)
 
 validate_config()
 
 app = Flask(__name__)
 app.config.from_object(Config)
+if Config.BACKUP_DATABASE_URL:              # backup database configured: the pool opens its connections through the failover
+    import dbfailover
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = dict(Config.SQLALCHEMY_ENGINE_OPTIONS, creator=dbfailover.connect)
 app.url_map.strict_slashes = False          # /api/settings and /api/settings/ both work (no redirect on preflight)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # Render sits behind one proxy
 logging.basicConfig(level=logging.INFO)
@@ -50,6 +55,42 @@ def _expired(header, payload):
     return jsonify(success=False, message="Session expirée", code="TOKEN_EXPIRED"), 401
 
 
+@jwt.token_in_blocklist_loader
+def _is_revoked(header, payload):
+    """Bouton « Déconnecter toutes les sessions »."""
+    try:
+        return int(payload.get("iat", 0)) < int(app_settings.snapshot().get("sessions_valid_after", 0))
+    except Exception:
+        return False
+
+
+@jwt.revoked_token_loader
+def _revoked(header, payload):
+    return jsonify(success=False, message="Session expirée", code="TOKEN_REVOKED"), 401
+
+
+@app.before_request
+def _maintenance_guard():
+    """En maintenance, seuls les administrateurs peuvent continuer à utiliser l'API (même avec une session déjà ouverte)."""
+    path = request.path
+    open_paths = ("/api/auth", "/api/config", "/api/telegram", "/api/system/health")
+    if request.method == "OPTIONS" or not path.startswith("/api/") or path.startswith(open_paths):
+        return None
+    if request.method == "GET" and path.startswith(("/api/uploads/", "/api/media/")):
+        return None
+    settings = app_settings.snapshot()
+    if not settings["maintenance_mode"]:
+        return None
+    try:
+        verify_jwt_in_request(optional=True)
+        if is_admin(current_user()):
+            return None
+    except Exception:
+        db.session.rollback()
+    message = settings.get("maintenance_message") or "Maintenance en cours."
+    return jsonify(success=False, message=message, code="MAINTENANCE", maintenance_message=settings.get("maintenance_message")), 503
+
+
 # ------------------------------------------------------------------ blueprints
 # Each module is loaded on its own: if ONE file is missing or broken (for instance a half-uploaded deployment), only its
 # routes are disabled, the rest of the API keeps running, and /health tells which module failed and why.
@@ -68,18 +109,24 @@ for module, prefix in [
         app.logger.error("Module routes.%s NOT loaded -> %s", module, FAILED_MODULES[module], exc_info=True)
 
 
+app.config["FAILED_MODULES"] = FAILED_MODULES
+
+
 # ------------------------------------------------------------------ public endpoints
 @app.get("/api/config")
 def public_config():
     """Everything the mini app needs before the user is authenticated (nothing sensitive)."""
     language, maintenance = "fr", False
+    name, prefs = Config.APP_NAME, app_settings.DEFAULTS
     try:
         s = Settings.query.first()
         if s:
             language, maintenance = s.default_language or "fr", bool(s.maintenance_mode)
+            name, prefs = s.app_name or name, app_settings.prefs_of(s)
     except Exception:
         db.session.rollback()
-    return jsonify(success=True, app_name=Config.APP_NAME, version=Config.APP_VERSION,
+    return jsonify(success=True, app_name=name, description=prefs["description"], logo=prefs["logo"],
+                   maintenance_message=prefs["maintenance_message"], version=Config.APP_VERSION,
                    channel=Config.REQUIRED_CHANNEL if Config.CHANNEL_GATE else None,
                    channel_url=("https://t.me/" + Config.REQUIRED_CHANNEL.lstrip("@")) if Config.CHANNEL_GATE else None,
                    adult_space="La Sainte Culture", referrals_required=Config.REFERRALS_REQUIRED,
@@ -102,6 +149,11 @@ def health():
         missing = _missing_columns() if ok else {}
     except Exception:
         missing = {}
+    if Config.BACKUP_DATABASE_URL:
+        import dbfailover
+        body["database_active"] = dbfailover.active()            # "primary" or "backup"
+        if dbfailover.active() == "backup":
+            body["status"] = "degraded"                            # still serving, but from the backup database
     if missing:
         body["status"] = "degraded"
         body["missing_columns"] = missing            # e.g. {"chapters": ["source"]}: restart the service to heal it
@@ -121,6 +173,7 @@ def http_error(err):
 def unhandled(err):
     db.session.rollback()
     app.logger.exception("Unhandled application error")
+    app_settings.log_event("error", "Erreur serveur", f"{request.method} {request.path} : {type(err).__name__}")
     return jsonify(success=False, message="Internal server error"), 500
 
 
@@ -260,12 +313,29 @@ def _coming_soon_loop():
         time.sleep(max(1, Config.COMING_SOON_CHECK_HOURS) * 3600)
 
 
+def _db_sync_loop():
+    """Every DB_SYNC_HOURS: copy the primary database into the backup (only while the primary is the active database)."""
+    import random
+    time.sleep(900 + random.randint(0, 600))          # after gunicorn forked its workers; jitter so the two workers do not start together
+    while True:
+        try:
+            from services import dbsync
+            res = dbsync.sync_to_backup(prune=True)
+            if res.get("skipped"):
+                app.logger.info("Backup sync skipped: %s", res["skipped"])
+        except Exception:
+            app.logger.exception("Backup sync loop failed")
+        time.sleep(max(1, Config.DB_SYNC_HOURS) * 3600)
+
+
 # The bot does not need the database: start its registration first so a database hiccup can never keep it silent.
 if Config.BOT_AUTO_SETUP and Config.TELEGRAM_BOT_TOKEN:
     threading.Thread(target=_bot_boot, name="telegram-boot", daemon=True).start()
 _prepare_database()
 if Config.COMING_SOON_CHECK_HOURS > 0:
     threading.Thread(target=_coming_soon_loop, name="coming-soon", daemon=True).start()
+if Config.BACKUP_DATABASE_URL and Config.DB_SYNC_HOURS > 0:
+    threading.Thread(target=_db_sync_loop, name="db-sync", daemon=True).start()
 
 
 @app.cli.command("init-db")
