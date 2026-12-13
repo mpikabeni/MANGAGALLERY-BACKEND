@@ -30,8 +30,13 @@ def list_users():
         p = like_pattern(term)
         q = q.filter(db.or_(User.username.ilike(p, escape="\\"), User.first_name.ilike(p, escape="\\"),
                             User.last_name.ilike(p, escape="\\"), User.email.ilike(p, escape="\\")))
-    if request.args.get("role"):
-        q = q.filter(User.role == request.args["role"])
+    role = request.args.get("role")
+    if role == "admin":
+        q = q.filter(db.or_(User.role == "admin", User.is_full_admin.is_(True)))
+    elif role == "moderator":
+        q = q.filter(User.is_moderator.is_(True), User.is_full_admin.is_(False), User.role != "admin")
+    elif role == "user":
+        q = q.filter(User.is_moderator.is_(False), User.is_full_admin.is_(False), User.role != "admin")
     if request.args.get("status") in STATUSES:
         q = q.filter(User.status == request.args["status"])
     return paginate(q.order_by(User.id), lambda u: u.to_dict(), key="users")
