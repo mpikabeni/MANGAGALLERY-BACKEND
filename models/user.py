@@ -123,6 +123,13 @@ class User(db.Model):
         default=False
     )
 
+    # Administrateur ajouté par le propriétaire : accès complet au panneau d'administration
+    is_full_admin = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False
+    )
+
     # ==================================
     # DATES
     # ==================================

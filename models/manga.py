@@ -100,6 +100,9 @@ class Manga(db.Model):
     # Set when the title was announced to the users (bot + notification), so it is announced only once.
     announced_at = db.Column(db.DateTime, nullable=True)
 
+    # Dernier numéro de chapitre signalé aux personnes qui ont mis le titre en favori
+    notified_chapter = db.Column(db.Float, nullable=True)
+
     source = db.Column(db.String(20), nullable=True)
     external_id = db.Column(db.String(64), nullable=True, index=True)
     source_lang = db.Column(db.String(8), nullable=True)

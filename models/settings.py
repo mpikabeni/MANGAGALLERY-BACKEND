@@ -97,6 +97,14 @@ class Settings(db.Model):
     )
 
 
+    # Autres réglages de la page Paramètres (voir services/app_settings.DEFAULTS)
+    extras = db.Column(
+        db.JSON,
+        nullable=True,
+        default=dict
+    )
+
+
     created_at = db.Column(
 
         db.DateTime,

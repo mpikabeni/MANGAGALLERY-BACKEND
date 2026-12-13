@@ -12,7 +12,8 @@ from .report import Report
 from .role import Role
 from .settings import Settings
 from .submission import Submission, UserBlob, UserJob
+from .system_log import SystemLog
 from .user import User
 
 __all__ = ["Admin", "Category", "Chapter", "Comment", "Favorite", "Manga", "Media", "MediaBlob", "ImportJob", "ReadingProgress", "ReadEvent", "ReadSession", "UserPref",
-           "Notification", "Rating", "BroadcastItem", "Report", "Role", "Settings", "Submission", "UserBlob", "UserJob", "User"]
+           "Notification", "Rating", "BroadcastItem", "Report", "Role", "Settings", "Submission", "UserBlob", "UserJob", "SystemLog", "User"]
