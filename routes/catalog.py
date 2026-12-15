@@ -15,6 +15,7 @@ from database import db
 from models.manga import SECTION_ADULT, SECTION_NORMAL, Manga
 from routes.mangas import _check_combo
 from routes.uploads import _public_url, _save
+from services import genres as genres_service
 from services import catalog
 from services import mangadex as md
 from services.chapter_import import ImportFailure
@@ -104,8 +105,6 @@ def import_title():
             except (md.MangaDexError, ImportFailure):
                 cover = None                                  # the title is still imported, without cover
         description = clean_multiline(text, 4800) or ""
-        if item["genres"]:
-            description = (description + "\n\nGenres : " + ", ".join(item["genres"]) + ".").strip()
         if item.get("extra"):
             description = (description + "\n\n" + item["extra"]).strip()       # BD: authors and publisher
         manga = Manga(title=clean_text(item["title"], 255) or "Sans titre", slug=unique_slug(Manga, slugify(item["title"], "manga")),
@@ -113,6 +112,7 @@ def import_title():
                       section=section, content_type=ctype, source=source, external_id=ident, source_lang=None,
                       coming_soon=(visibility == "public"), announced_at=None)
         db.session.add(manga)
+        genres_service.attach(manga, item.get("genres"))      # genres come with the title, nobody types them
         db.session.commit()
         return jsonify(success=True, manga=manga.to_dict(), synopsis=kind, cover=bool(cover), visibility=visibility), 201
     except catalog.CatalogError as exc:

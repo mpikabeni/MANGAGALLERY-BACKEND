@@ -1,7 +1,7 @@
 """Admin statistics.
 
 The page (admin/statistics.html) asks GET /api/statistics?range=7|30|90|365 and expects: overview, activity (chart), content (doughnut),
-reading, engagement, top_mangas, top_users, categories, recent_activity and performance. The old flat totals (users, mangas, ...)
+reading, engagement, top_mangas, top_users, genres, recent_activity and performance. The old flat totals (users, mangas, ...)
 are still returned at the top level because the dashboard uses them.
 
 Where the numbers come from:
@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, current_app, jsonify, request
 
 from database import db
-from models.category import Category
+from models.genre import Genre, manga_genres
 from models.chapter import Chapter
 from models.comment import Comment
 from models.library import Favorite, ReadEvent, ReadingProgress, ReadSession
@@ -177,14 +177,13 @@ def _s_top_users(c):
     return {"top_users": [{"id": k, "name": _name(users[k]), "avatar": users[k].photo_url, "activity": v} for k, v in ranking if k in users]}
 
 
-def _s_categories(c):
-    rows = (db.session.query(Category.name, db.func.count(Manga.id)).join(Manga, Manga.category_id == Category.id)
-            .group_by(Category.id, Category.name).order_by(db.func.count(Manga.id).desc()).limit(10).all())
-    # `top_categories`, not `categories`: the dashboard reads `categories` as a NUMBER (how many categories exist)
-    return {"top_categories": [{"name": n, "count": n_} for n, n_ in rows]}
+def _s_genres(c):
+    rows = (db.session.query(Genre.name, db.func.count(manga_genres.c.manga_id)).join(manga_genres, manga_genres.c.genre_id == Genre.id)
+            .group_by(Genre.id, Genre.name).order_by(db.func.count(manga_genres.c.manga_id).desc()).limit(10).all())
+    return {"top_genres": [{"name": n, "count": n_} for n, n_ in rows]}
 
 
-SECTIONS = (_s_overview, _s_activity, _s_content, _s_reading, _s_top_mangas, _s_top_users, _s_categories, lambda c: {"recent_activity": _recent()})
+SECTIONS = (_s_overview, _s_activity, _s_content, _s_reading, _s_top_mangas, _s_top_users, _s_genres, lambda c: {"recent_activity": _recent()})
 
 
 def _payload(days):
@@ -237,7 +236,7 @@ def _flat():
     week = datetime.utcnow() - timedelta(days=7)
     return {
         "users": User.query.count(), "mangas": Manga.query.count(), "chapters": Chapter.query.count(),
-        "categories": Category.query.count(), "comments": Comment.query.count(),
+        "genres": Genre.query.count(), "comments": Comment.query.count(),
         "reports_pending": Report.query.filter_by(status="pending").count(),
         "new_users_7d": User.query.filter(User.created_at >= week).count(),
         "users_by_status": _group(User, User.status), "mangas_by_status": _group(Manga, Manga.status),

@@ -2,8 +2,8 @@ from datetime import datetime
 from flask import Blueprint, jsonify, request
 
 from database import db
-from models.category import Category
 from models.chapter import Chapter
+from models.genre import Genre, manga_genres
 from models.manga import ALL_TYPES, SECTION_ADULT, SECTION_NORMAL, SECTIONS, TYPES_BY_SECTION, Manga
 from utils.authz import current_user, require_admin, require_user, viewer_adult_ok, viewer_is_admin
 from utils.http import fail, like_pattern, paginate, pick, search_term
@@ -32,7 +32,11 @@ def _serialize_batch(rows):
         if not viewer_is_admin():
             q = _public_chapters(q)
         stats = {mid: (n, last, first) for mid, n, last, first in q.group_by(Chapter.manga_id)}
-    cats = {c.id: c for c in Category.query.filter(Category.id.in_({m.category_id for m in rows if m.category_id})).all()} if rows else {}
+    by_manga = {}
+    if ids:                                        # genres of every card in ONE query
+        for mid, g in (db.session.query(manga_genres.c.manga_id, Genre).join(Genre, Genre.id == manga_genres.c.genre_id)
+                       .filter(manga_genres.c.manga_id.in_(ids)).order_by(Genre.name.asc())):
+            by_manga.setdefault(mid, []).append(g.to_dict())
     rstats = batch_stats(ids)                      # average + number of votes, shown on every card
     out = []
     for m in rows:
@@ -44,8 +48,7 @@ def _serialize_batch(rows):
         d["chapters_count"] = n
         d["last_chapter"] = last
         d["first_chapter"] = first
-        c = cats.get(m.category_id)
-        d["category"] = {"id": c.id, "name": c.name, "slug": c.slug, "color": c.color} if c else None
+        d["genres"] = by_manga.get(m.id, [])
         out.append(d)
     return out
 
@@ -69,9 +72,11 @@ def _query(section=None):
         q = q.filter(Manga.content_type == ctype)
     term = search_term()
     if term:
-        q = q.filter(Manga.title.ilike(like_pattern(term), escape="\\"))
-    if request.args.get("category_id", type=int):
-        q = q.filter(Manga.category_id == request.args.get("category_id", type=int))
+        pat = like_pattern(term)                         # the search bar finds a title by its name OR by one of its genres
+        q = q.filter(db.or_(Manga.title.ilike(pat, escape="\\"), Manga.genres.any(Genre.name.ilike(pat, escape="\\"))))
+    genre = (request.args.get("genre") or "").strip()[:120]
+    if genre:
+        q = q.filter(Manga.genres.any(Genre.id == int(genre) if genre.isdigit() else Genre.slug == genre))
     status = request.args.get("status")
     if status in STATUSES:
         q = q.filter(Manga.status == status)
@@ -149,18 +154,6 @@ def _validated(data, partial=False):
         if data["content_type"] not in ALL_TYPES:
             return None, "Type invalide (manga, webtoon ou comic)"
         out["content_type"] = data["content_type"]
-    if "category_id" in data:
-        cid = data.get("category_id")
-        if cid in (None, ""):
-            out["category_id"] = None
-        else:
-            try:
-                cid = int(cid)
-            except (TypeError, ValueError):
-                return None, "Catégorie invalide"
-            if not Category.query.get(cid):
-                return None, "Catégorie introuvable"
-            out["category_id"] = cid
     return out, None
 
 
@@ -178,7 +171,7 @@ def _check_combo(section, ctype):
 def create_manga():
     data = request.get_json(silent=True) or {}
     fields, err = _validated(pick(data, ("title", "slug", "description", "cover_url", "banner_url", "status",
-                                         "visibility", "category_id", "section", "content_type", "coming_soon")))
+                                         "visibility", "section", "content_type", "coming_soon")))
     if err:
         return fail(err)
     fields.setdefault("status", "ongoing")
@@ -207,7 +200,7 @@ def update_manga(manga_id):
         return fail("Manga introuvable", 404)
     data = request.get_json(silent=True) or {}
     fields, err = _validated(pick(data, ("title", "description", "cover_url", "banner_url", "status",
-                                         "visibility", "category_id", "section", "content_type", "coming_soon")), partial=True)
+                                         "visibility", "section", "content_type", "coming_soon")), partial=True)
     if err:
         return fail(err)
     err = _check_combo(fields.get("section", manga.section), fields.get("content_type", manga.content_type))

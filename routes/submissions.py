@@ -18,7 +18,6 @@ from flask import Blueprint, current_app, jsonify, request
 
 from config import Config
 from database import db
-from models.category import Category
 from models.chapter import Chapter
 from models.manga import ALL_TYPES, SECTION_NORMAL, Manga
 from models.media import ImportJob, MediaBlob
@@ -284,14 +283,6 @@ def create():
     ctype = data.get("content_type")
     if ctype not in ALL_TYPES:
         return fail("Type invalide (manga, webtoon ou bande dessinée).")
-    category_id = None
-    if data.get("category_id") not in (None, ""):
-        try:
-            category_id = int(data["category_id"])
-        except (TypeError, ValueError):
-            return fail("Catégorie invalide.")
-        if not Category.query.get(category_id):
-            return fail("Catégorie introuvable.")
     pages_in = data.get("pages")
     if not isinstance(pages_in, list) or not pages_in:
         return fail("Ajoute au moins une page.")
@@ -303,7 +294,7 @@ def create():
         return fail("Ajoute une couverture (image envoyée depuis l'application).")
     if not pages:
         return fail("Les pages doivent venir de tes envois dans l'application, sans doublon.")
-    sub = Submission(user_id=user.id, title=title, description=description, content_type=ctype, category_id=category_id,
+    sub = Submission(user_id=user.id, title=title, description=description, content_type=ctype,
                      cover_url=cover[1][0], chapter_title=clean_text(data.get("chapter_title"), 255), pages=pages[1], status="pending")
     db.session.add(sub)
     db.session.flush()
@@ -363,8 +354,6 @@ def review_one(sub_id):
     if not sub:
         return fail("Œuvre introuvable", 404)
     d = _with_author(sub, full=True)
-    cat = Category.query.get(sub.category_id) if sub.category_id else None
-    d["category"] = {"id": cat.id, "name": cat.name} if cat else None
     return jsonify(success=True, submission=d)
 
 
@@ -379,9 +368,8 @@ def approve(sub_id):
         return fail("Cette œuvre a déjà été examinée.", 409)
     if not sub.pages or not sub.cover_url:
         return fail("Cette œuvre n'a plus ses images.", 409)
-    cat_id = sub.category_id if sub.category_id and Category.query.get(sub.category_id) else None
     manga = Manga(title=sub.title, slug=unique_slug(Manga, slugify(sub.title, "manga")), description=sub.description, cover_url=sub.cover_url,
-                  status="ongoing", visibility="public", section=SECTION_NORMAL, content_type=sub.content_type, category_id=cat_id,
+                  status="ongoing", visibility="public", section=SECTION_NORMAL, content_type=sub.content_type,
                   author_id=sub.user_id, coming_soon=False)
     db.session.add(manga)
     db.session.flush()

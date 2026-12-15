@@ -14,6 +14,7 @@ from models.chapter import Chapter
 from models.manga import SECTION_ADULT, SECTION_NORMAL, Manga
 from routes.mangas import _check_combo
 from routes.uploads import _public_url, _save
+from services import genres as genres_service
 from services import mangadex as md
 from services.announcements import chapter_stats, maybe_announce
 from services.translate import NOTE, to_french
@@ -169,14 +170,12 @@ def import_title():
             except (md.MangaDexError, ImportFailure):
                 cover = None                      # the title is still imported, without cover
         description = clean_multiline(text, 4800) or ""
-        genres = ", ".join(info["genres"])
-        if genres:
-            description = (description + f"\n\nGenres : {genres}.").strip()
         manga = Manga(title=clean_text(info["title"], 255) or "Sans titre", slug=unique_slug(Manga, slugify(info["title"], "manga")),
                       description=description or None, cover_url=cover, status=info["status"], visibility="public",
                       section=section, content_type=ctype, source="mangadex", external_id=mid, source_lang=lang,
                       coming_soon=coming, announced_at=None if (notify or coming) else datetime.utcnow())
         db.session.add(manga)
+        genres_service.attach(manga, info.get("genres"))      # genres come with the title, nobody types them
         db.session.commit()
         if coming:                                    # "Bientôt": fiche only, no chapters, released automatically when complete in VF
             return jsonify(success=True, manga=manga.to_dict(), added=0, skipped=0, already=False, synopsis=synopsis_kind,
