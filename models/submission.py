@@ -14,7 +14,6 @@ class Submission(db.Model):
     title = db.Column(db.String(255), nullable=False)
     description = db.Column(db.Text, nullable=True)
     content_type = db.Column(db.String(30), nullable=False, default="manga")
-    category_id = db.Column(db.Integer, nullable=True)
     cover_url = db.Column(db.Text, nullable=True)
     chapter_title = db.Column(db.String(255), nullable=True)
     pages = db.Column(db.JSON, nullable=False, default=list)
@@ -32,7 +31,7 @@ class Submission(db.Model):
 
     def to_dict(self, full=False):
         d = {"id": self.id, "title": self.title, "description": self.description, "content_type": self.content_type,
-             "category_id": self.category_id, "cover_url": self.cover_url, "chapter_title": self.chapter_title,
+             "cover_url": self.cover_url, "chapter_title": self.chapter_title,
              "pages_count": len(self.pages or []), "status": self.status, "reject_reason": self.reject_reason,
              "manga_id": self.manga_id,
              "created_at": self.created_at.isoformat() if self.created_at else None,

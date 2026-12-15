@@ -122,20 +122,6 @@ class Manga(db.Model):
     )
 
     # ==================================
-    # CATÉGORIE
-    # ==================================
-
-    category_id = db.Column(
-        db.Integer,
-        db.ForeignKey(
-            "categories.id",
-            ondelete="SET NULL"
-        ),
-        nullable=True,
-        index=True
-    )
-
-    # ==================================
     # DATES
     # ==================================
 
@@ -162,12 +148,14 @@ class Manga(db.Model):
     )
 
     # ==================================
-    # RELATION AVEC CATEGORY
+    # GENRES (créés automatiquement à l'import)
     # ==================================
 
-    category = db.relationship(
-        "Category",
-        back_populates="mangas"
+    genres = db.relationship(
+        "Genre",
+        secondary="manga_genres",
+        back_populates="mangas",
+        lazy=True
     )
 
     # ==================================
@@ -231,8 +219,6 @@ class Manga(db.Model):
             "source_label": (SOURCES.get(self.source) or {}).get("label"),
 
             "author_id": self.author_id,
-
-            "category_id": self.category_id,
 
             "created_at":
                 self.created_at.isoformat()

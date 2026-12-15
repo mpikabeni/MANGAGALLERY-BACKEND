@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from config import Config
 from database import db
 
 
@@ -218,6 +219,7 @@ class User(db.Model):
             "email": self.email,
             "role": self.role,
             "role_id": self.role_id,
+            "staff": self.staff_level(),
             "status": self.status,
             "is_verified": self.is_verified,
             "adult_confirmed": bool(self.adult_confirmed_at),
@@ -234,6 +236,13 @@ class User(db.Model):
                 if self.updated_at
                 else None
         }
+
+    def staff_level(self):
+        """owner | admin | moderator | user (affiché par le panneau d'administration)."""
+        owner_id = Config.ADMIN_TELEGRAM_ID
+        if self.role == "admin" and (not owner_id or self.telegram_id == owner_id):
+            return "owner"
+        return "admin" if self.is_full_admin else "moderator" if self.is_moderator else "user"
 
     def display_name(self):
         full = " ".join(x for x in (self.first_name, self.last_name) if x)
