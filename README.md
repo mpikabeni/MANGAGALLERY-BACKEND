@@ -94,7 +94,7 @@ python bot.py           # bot en long polling (sans webhook)
 
 ## Statistiques admin
 `GET /api/statistics?range=7|30|90|365` renvoie ce que la page attend : `overview`, `activity` (courbe), `content`, `reading`, `engagement`, `top_mangas`,
-`top_users`, `categories`, `recent_activity`, `performance` (+ les anciens totaux à plat pour le tableau de bord). Chaque variation compare la période
+`top_users`, `genres`, `recent_activity`, `performance` (+ les anciens totaux à plat pour le tableau de bord). Chaque variation compare la période
 choisie à la précédente de même durée.
 - **Vues** = chapitres ouverts, **Lectures** = chapitres terminés. Ils viennent de la table `read_events`, remplie par `PUT /api/library/progress`
   (créée automatiquement au démarrage). Les compteurs partent de zéro au déploiement : les anciennes lectures n'avaient pas de date.
@@ -244,3 +244,11 @@ Renseigne `BACKUP_DATABASE_URL` avec **une autre base PostgreSQL**, de préfére
   `python scripts/db_copy.py --from backup --to primary`
 - Pendant la bascule, la copie principale → secours est **désactivée** (elle écraserait des données récentes par des données plus anciennes).
 - Limite : ce que les membres écrivent entre la dernière copie et la panne n'est pas dans la secours (jusqu'à `DB_SYNC_HOURS` heures de retard).
+
+
+## Genres (remplacent les catégories)
+- Plus de catégories saisies à la main : les genres arrivent **automatiquement** avec chaque import (MangaDex, AniList, Jikan, MangaUpdates, Google Books) et sont affichés en français quand le mot est connu (`services/genres.py`).
+- `GET /api/genres?section=normal|sainte_culture&type=…&q=…` : genres classés du plus utilisé au moins utilisé (barre de recherche de l'application).
+- `GET /api/mangas?genre=<slug|id>` filtre par genre ; `?q=` cherche dans le titre **et** dans les genres.
+- Au démarrage, les anciens synopsis qui finissaient par « Genres : A, B. » sont convertis en vrais genres (une seule fois), la ligne est retirée du synopsis.
+- Les anciennes tables/colonnes `categories` et `mangas.category_id` restent en base sans être utilisées (rien n'est supprimé).

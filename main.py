@@ -16,7 +16,7 @@ from services import app_settings
 from utils.authz import current_user, is_admin
 
 # Import every model before create_all / mapper configuration.
-from models import (Admin, Category, Chapter, Comment, Favorite, Manga, Media, Notification, Rating, BroadcastItem, ReadingProgress,  # noqa: F401
+from models import (Admin, Chapter, Comment, Favorite, Genre, Manga, Media, Notification, Rating, BroadcastItem, ReadingProgress,  # noqa: F401
                     Report, Role, Settings, Submission, SystemLog, User, UserBlob, UserJob, UserPref)
 
 validate_config()
@@ -96,10 +96,10 @@ def _maintenance_guard():
 # routes are disabled, the rest of the API keeps running, and /health tells which module failed and why.
 FAILED_MODULES = {}
 for module, prefix in [
-    ("auth", "auth"), ("mangas", "mangas"), ("chapters", "chapters"), ("categories", "categories"), ("users", "users"),
+    ("auth", "auth"), ("mangas", "mangas"), ("chapters", "chapters"), ("genres", "genres"), ("users", "users"),
     ("comments", "comments"), ("notifications", "notifications"), ("statistics", "statistics"), ("reports", "reports"),
     ("media", "media"), ("uploads", "uploads"), ("mangadex", "mangadex"), ("catalog", "catalog"), ("roles", "roles"), ("settings", "settings"),
-    ("system", "system"), ("maintenance", "maintenance"), ("security", "security"), ("telegram", "telegram"), ("library", "library"), ("ratings", "ratings"), ("submissions", "submissions"),
+    ("system", "system"), ("maintenance", "maintenance"), ("security", "security"), ("telegram", "telegram"), ("library", "library"), ("ratings", "ratings"), ("premium", "premium"), ("submissions", "submissions"),
 ]:
     try:
         blueprint = getattr(importlib.import_module(f"routes.{module}"), f"{module}_bp")
@@ -269,6 +269,12 @@ def _prepare_database():
         except Exception:
             db.session.rollback()
             app.logger.exception("Schema upgrade failed")
+        try:
+            from services import genres as genres_service
+            genres_service.backfill()                 # genres written at the end of old synopses become real genres (once)
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Genres backfill failed")
         finally:
             # gunicorn imports this module in the master process BEFORE forking the workers. A pooled SSL connection
             # opened here would be inherited by every worker -> "SSL error: decryption failed or bad record mac".

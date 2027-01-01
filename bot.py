@@ -36,7 +36,7 @@ def poll():
     while True:
         try:
             updates = tg_call("getUpdates", {"timeout": 30, "offset": offset,
-                                             "allowed_updates": ["message", "callback_query"]}, timeout=45)
+                                             "allowed_updates": ["message", "callback_query", "pre_checkout_query"]}, timeout=45)
         except TelegramError as exc:
             log.warning("getUpdates failed: %s", exc)
             time.sleep(3)
