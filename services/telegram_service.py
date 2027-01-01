@@ -73,7 +73,7 @@ def ensure_webhook():
     if not (Config.TELEGRAM_BOT_TOKEN and Config.PUBLIC_BACKEND_URL.startswith("https://") and Config.TELEGRAM_WEBHOOK_SECRET):
         raise TelegramError("TELEGRAM_BOT_TOKEN, PUBLIC_BACKEND_URL (https) et TELEGRAM_WEBHOOK_SECRET sont requis")
     tg_call("setWebhook", {"url": webhook_url(), "secret_token": webhook_secret_token(),
-                           "allowed_updates": ["message", "callback_query"], "drop_pending_updates": False})
+                           "allowed_updates": ["message", "callback_query", "pre_checkout_query"], "drop_pending_updates": False})
     return webhook_url()
 
 
@@ -376,6 +376,15 @@ def handle_update(update):
     if not isinstance(update, dict):
         return
 
+    if update.get("pre_checkout_query"):
+        from services import premium
+        premium.pre_checkout(update["pre_checkout_query"])
+        return
+    if (update.get("message") or {}).get("successful_payment"):
+        from services import premium
+        premium.paid(update["message"])
+        return
+
     cb = update.get("callback_query")
     if cb:
         tg_user = cb.get("from") or {}
@@ -441,6 +450,8 @@ def handle_update(update):
             send_planning(chat["id"], lang)
         else:
             send_gate(chat["id"], lang)
+    elif command == "/paysupport":
+        _send(chat["id"], "Problème de paiement ? Contacte l'administrateur : " + channel_url())
     elif command == "/help":
         _send(chat["id"], _t(lang, "help"))
     elif command == "/version":
